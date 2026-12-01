@@ -43,28 +43,41 @@ The application reads runtime configuration from a `.env` file (created with `ma
 
 ### Trusted proxies
 
-`TRUSTED_PROXIES` is the allowlist of proxies whose forwarded headers can be trusted to carry the real client IP. Requests coming from any other address are meant to be attributed to their TCP source address, so a client cannot spoof or inflate the unique-IP count by sending its own `X-Forwarded-For` (issue #8).
+`TRUSTED_PROXIES` is the allowlist of proxies whose forwarded headers can be trusted to carry the real client IP. Requests from any other address are attributed to their TCP source address, so a client cannot spoof or inflate the unique-IP count by sending its own `X-Forwarded-For` (issue #8).
 
-> **Status:** the variable is parsed and validated at startup, but not enforced yet — forwarded headers are still read from every client until the header check lands in `utils.GetIPAddress`.
+How the client IP is resolved (`internal/client_ip`):
+
+| TCP peer (`RemoteAddr`) | Headers | Counted IP | Status |
+| --- | --- | --- | --- |
+| Not in `TRUSTED_PROXIES` | anything | the peer; headers are ignored | 200 / 204 |
+| Trusted | `X-Forwarded-For` present | first untrusted hop, read **right to left**; all lines of the header are joined | 200 / 204 |
+| Trusted | `X-Forwarded-For` reaches an invalid entry | — | 400 |
+| Trusted | `X-Forwarded-For` all trusted hops | the peer | 200 / 204 |
+| Trusted | no `X-Forwarded-For`, valid `X-Real-IP` | `X-Real-IP` | 200 / 204 |
+| Trusted | neither header usable | the peer | 200 / 204 |
+| Unparsable | — | — | 400 |
+
+Entries left of the first untrusted hop are client-written and never parsed. `X-Real-IP` is ignored whenever `X-Forwarded-For` is present, because a proxy that appends `X-Forwarded-For` may forward a client-sent `X-Real-IP` untouched; if you rely on `X-Real-IP`, make the proxy overwrite it.
+
+Behind a load balancer, list it here: with `TRUSTED_PROXIES` empty, every request is counted as the load balancer's IP.
 
 Startup log:
 
 ```text
 trusted proxies: [10.0.0.0/8 127.0.0.1/32 ::1/128]     # or "trusted proxies: none" when empty
-warning: TRUSTED_PROXIES is not enforced yet, X-Forwarded-For / X-Real-IP are still read from every client
 ```
 
 On an invalid value the app exits with:
 
 ```text
 error to parse configuration: TRUSTED_PROXIES: invalid CIDR "proxy.local": ...
-error to parse configuration: TRUSTED_PROXIES: "0.0.0.0/0" would trust every client, list the proxy addresses instead
+error to parse configuration: TRUSTED_PROXIES: clientip: catch-all trusted proxy: "0.0.0.0/0" would trust every client, list the proxy addresses instead
 ```
 
 Format:
 
 - Comma-separated list; spaces and empty entries are ignored.
-- CIDR notation (`10.0.0.0/8`, `2001:db8::/32`) or single addresses (`10.0.0.1` → `/32`, `::1` → `/128`).
+- CIDR notation (`10.0.0.0/8`, `2001:db8::/32`) or single addresses (`10.0.0.1` → `/32`, `::1` → `/128`). IPv4-mapped forms are converted (`::ffff:10.0.0.0/104` → `10.0.0.0/8`).
 - Empty (the default) trusts no proxy.
 - The app refuses to start on an invalid entry (e.g. `proxy.local`, `10.0.*.*`) and on catch-all prefixes (`0.0.0.0/0`, `::/0`), since trusting every address is the unconditional trust this setting exists to prevent.
 
@@ -81,7 +94,7 @@ TRUSTED_PROXIES=127.0.0.1,::1
 TRUSTED_PROXIES=192.168.65.1
 ```
 
-The development values only make sense on a local machine; `192.168.65.1` is the Docker Desktop host gateway. Do not use them in production.
+The development values only make sense on a local machine; `192.168.65.1` is the Docker Desktop host gateway. Do not use them in production. `make load-test` and `make cidr-test` fake client IPs with `X-Forwarded-For`, so they need one of them: `cidr-test` refuses to run and `load-test` warns when `TRUSTED_PROXIES` is empty.
 
 Example `.env` for a local run:
 
