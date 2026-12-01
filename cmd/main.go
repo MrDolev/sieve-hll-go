@@ -1,15 +1,16 @@
+// Command sieve-hll-go serves the collect endpoint, resolving client IPs through trusted proxies and counting unique addresses in Redis HyperLogLog.
 package main
 
 import (
 	"fmt"
 	"log"
 	"net/http"
-	"net/netip"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 
+	clientip "github.com/mrdolev/sieve-hll-go/internal/client_ip"
 	"github.com/mrdolev/sieve-hll-go/internal/collector"
 	ip_stats "github.com/mrdolev/sieve-hll-go/internal/ip_stats"
 	netfilter "github.com/mrdolev/sieve-hll-go/internal/net_filter"
@@ -27,16 +28,20 @@ func main() {
 	if err != nil {
 		log.Fatalf("error to parse configuration: %s", err)
 	}
-	trustedProxies, err := getTrustedProxies()
+	trustedProxies, err := getEnvCIDR("TRUSTED_PROXIES")
 	if err != nil {
 		log.Fatalf("error to parse configuration: %s", err)
+	}
+	// NewResolver owns the trust rules (including rejecting 0.0.0.0/0); log only an accepted list.
+	resolver, err := clientip.NewResolver(trustedProxies)
+	if err != nil {
+		log.Fatalf("error to parse configuration: TRUSTED_PROXIES: %s", err)
 	}
 	if len(trustedProxies) == 0 {
 		log.Println("trusted proxies: none")
 	} else {
 		log.Printf("trusted proxies: %v", trustedProxies)
 	}
-	log.Println("warning: TRUSTED_PROXIES is not enforced yet, X-Forwarded-For / X-Real-IP are still read from every client")
 
 	redisClient := redis.NewClient(&redis.Options{
 		Addr:     addr,
@@ -58,7 +63,7 @@ func main() {
 
 	var netFilter netfilter.NetFilterI = netfilter.NewNetFilter(cidr)
 	var ipStatsService ip_stats.IPStatsServiceI = ip_stats.NewIPStatsService(collector, netFilter)
-	var handler ip_stats.IPStatsHandlerI = ip_stats.NewHandler(ipStatsService)
+	var handler ip_stats.IPStatsHandlerI = ip_stats.NewHandler(ipStatsService, resolver)
 
 	serverPort := getEnvInt("SERVER_PORT", 8080)
 	serverPath := getEnv("SERVER_PATH", "/")
@@ -109,20 +114,4 @@ func getEnvCIDR(key string) ([]string, error) {
 		return nil, fmt.Errorf("%s: %w", key, err)
 	}
 	return cidr, nil
-}
-
-// getTrustedProxies loads TRUSTED_PROXIES and rejects catch-all prefixes
-// (0.0.0.0/0, ::/0): trusting every address would bring back unconditional
-// trust of X-Forwarded-For / X-Real-IP.
-func getTrustedProxies() ([]string, error) {
-	proxies, err := getEnvCIDR("TRUSTED_PROXIES")
-	if err != nil {
-		return nil, err
-	}
-	for _, proxy := range proxies {
-		if netip.MustParsePrefix(proxy).Bits() == 0 {
-			return nil, fmt.Errorf("TRUSTED_PROXIES: %q would trust every client, list the proxy addresses instead", proxy)
-		}
-	}
-	return proxies, nil
 }
