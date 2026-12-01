@@ -6,10 +6,11 @@
 # check which classes of IPs the app filters (HTTP 204) and which ones it
 # collects (HTTP 200).
 #
-# NOTE: X-Forwarded-For only changes what the app *sees/logs* if it
-# trusts that header -- it does not change the real TCP source IP.
-# For genuinely distinct source IPs, use docker-compose.clients.yml
-# instead (real containers = real distinct IPs on the Docker network).
+# NOTE: the app honors X-Forwarded-For only when this caller is listed in
+# TRUSTED_PROXIES (127.0.0.1,::1 for `make local-run`, 192.168.65.1 for
+# Docker Desktop). With it empty, every request counts as this machine's IP;
+# the script warns and still runs. For genuinely distinct source IPs, use
+# docker-compose.clients.yml (real containers = real distinct IPs).
 #
 # Usage:
 #   ./scripts/load_test.sh [BASE_URL] [CONCURRENCY] [N_MIN] [N_MAX]
@@ -31,6 +32,12 @@ CONCURRENCY="${2:-10}"
 N_MIN="${3:-10}"
 N_MAX="${4:-200}"
 IP_CIDR="${IP_CIDR:-10.0.0.0/8}"
+TRUSTED_PROXIES="${TRUSTED_PROXIES:-}"
+
+if [ -z "$TRUSTED_PROXIES" ]; then
+  echo "warning: TRUSTED_PROXIES is empty, the app ignores the fake X-Forwarded-For:" >&2
+  echo "         every request counts as this machine's IP. See the NOTE in this script." >&2
+fi
 
 for range in ${IP_CIDR//,/ }; do
   if ! [[ "$range" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}(/([0-9]|[12][0-9]|3[0-2]))?$ ]]; then

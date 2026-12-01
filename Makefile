@@ -137,7 +137,7 @@ local-redis-cli:
 ## binary from `local-run`. No Docker involved on the client side either --
 ## just curl loops on the host. Run `make local-run` in another terminal first.
 local-load-test:
-	./scripts/load_test.sh http://localhost:8081
+	@$(LOAD_ENV) ./scripts/load_test.sh http://localhost:8081
 
 ## ================= INTEGRATION: Redis + go test -tags=integration =============
 
@@ -203,7 +203,7 @@ compose-redis-cli:
 
 ## Run a load test against the local Docker Compose stack
 compose-load-test:
-	./scripts/load_test.sh http://localhost:8081
+	@$(LOAD_ENV) ./scripts/load_test.sh http://localhost:8081
 
 ## Alias for compose-based deployment
 compose-deploy: compose-up
@@ -246,7 +246,7 @@ stage-redis-cli:
 
 ## Run a load test against the stage Docker Compose stack
 stage-load-test:
-	./scripts/load_test.sh http://localhost:8082
+	@$(LOAD_ENV) ./scripts/load_test.sh http://localhost:8082
 
 ## ---- Multi-client emulation ---------------------------------------------
 
@@ -257,7 +257,7 @@ stage-load-test:
 ## Pick the fake client IP ranges with IP_CIDR to see which ones CIDR filters:
 ##   IP_CIDR=192.168.1.0/24,8.8.8.0/24 make load-test
 load-test:
-	./scripts/load_test.sh http://localhost:8081
+	@$(LOAD_ENV) ./scripts/load_test.sh http://localhost:8081
 
 ## End-to-end check of the CIDR filter against a running instance
 ## (`make local-run` or `make compose-up` first). Expectations come from the

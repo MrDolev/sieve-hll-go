@@ -8,7 +8,12 @@
 #
 #   204  ip inside at least one CIDR  -> filtered, not collected
 #   200  ip outside every CIDR        -> collected
-#   400  invalid ip                   -> rejected
+#   400  invalid ip                   -> malformed X-Forwarded-For, rejected
+#
+# Requires TRUSTED_PROXIES to include the address the app sees for this
+# script (127.0.0.1,::1 for `make local-run`, 192.168.65.1 for Docker
+# Desktop): otherwise the app ignores X-Forwarded-For and every probe
+# resolves to this machine. The script refuses to run when it is empty.
 #
 # The expected result is computed here, independently from the Go code, so
 # the app and the script must see the same CIDR value. `make cidr-test`
@@ -22,8 +27,9 @@
 #   ./scripts/cidr_test.sh [BASE_URL]
 #
 # Env:
-#   CIDR        comma-separated list, e.g. 10.0.0.0/8,192.168.0.0/16,8.8.8.8
-#   PROBE_IPS   optional comma-separated list replacing the default probes
+#   CIDR             comma-separated list, e.g. 10.0.0.0/8,192.168.0.0/16,8.8.8.8
+#   TRUSTED_PROXIES  must match the running app and include this caller
+#   PROBE_IPS        optional comma-separated list replacing the default probes
 #
 # Examples:
 #   CIDR=10.0.0.0/8,172.16.0.0/12 ./scripts/cidr_test.sh http://localhost:8081
@@ -33,6 +39,18 @@ set -euo pipefail
 
 BASE_URL="${1:-http://localhost:8081}"
 CIDR="${CIDR:-}"
+TRUSTED_PROXIES="${TRUSTED_PROXIES:-}"
+
+if [ -z "$TRUSTED_PROXIES" ]; then
+  cat >&2 <<'EOF'
+TRUSTED_PROXIES is empty: the app ignores the spoofed X-Forwarded-For probes,
+so every request resolves to this machine and the expectations are meaningless.
+Set it in .env to the address the app sees for this script, then restart the app:
+  TRUSTED_PROXIES=127.0.0.1,::1   binary on the host (make local-run)
+  TRUSTED_PROXIES=192.168.65.1    app in Docker Desktop (make compose-up)
+EOF
+  exit 2
+fi
 
 # "ip|group" -- boundaries are included so off-by-one mask errors show up.
 DEFAULT_PROBES="
@@ -123,6 +141,7 @@ PROBES+=$'\n'"not-an-ip|invalid"$'\n'"999.1.1.1|invalid"
 
 echo "Target: ${BASE_URL}"
 echo "CIDR:   ${CIDR:-<empty, nothing filtered>}"
+echo "Trusted proxies: ${TRUSTED_PROXIES}"
 echo
 
 if ! curl -s -o /dev/null --max-time 5 "${BASE_URL}"; then
