@@ -39,6 +39,62 @@ The application reads runtime configuration from a `.env` file (created with `ma
 - `REDIS_PROTOCOL` (default: `2`) — Protocol/client settings used by the Redis client (kept as provided).
 - `SERVER_PORT` (default: `8081`) — TCP port the HTTP server listens on.
 - `SERVER_PATH` (default: `/`) — Base HTTP path prefix for the server endpoints.
+- `TRUSTED_PROXIES` (default: empty) — Reverse proxies / load balancers allowed to set `X-Forwarded-For` and `X-Real-IP`. See [Trusted proxies](#trusted-proxies).
+
+### Trusted proxies
+
+`TRUSTED_PROXIES` is the allowlist of proxies whose forwarded headers can be trusted to carry the real client IP. Requests from any other address are attributed to their TCP source address, so a client cannot spoof or inflate the unique-IP count by sending its own `X-Forwarded-For` (issue #8).
+
+How the client IP is resolved (`internal/client_ip`):
+
+| TCP peer (`RemoteAddr`) | Headers | Counted IP | Status |
+| --- | --- | --- | --- |
+| Not in `TRUSTED_PROXIES` | anything | the peer; headers are ignored | 200 / 204 |
+| Trusted | `X-Forwarded-For` present | first untrusted hop, read **right to left**; all lines of the header are joined | 200 / 204 |
+| Trusted | `X-Forwarded-For` reaches an invalid entry | — | 400 |
+| Trusted | `X-Forwarded-For` all trusted hops | the peer | 200 / 204 |
+| Trusted | no `X-Forwarded-For`, valid `X-Real-IP` | `X-Real-IP` | 200 / 204 |
+| Trusted | neither header usable | the peer | 200 / 204 |
+| Unparsable | — | — | 400 |
+
+Entries left of the first untrusted hop are client-written and never parsed. `X-Real-IP` is ignored whenever `X-Forwarded-For` is present, because a proxy that appends `X-Forwarded-For` may forward a client-sent `X-Real-IP` untouched; if you rely on `X-Real-IP`, make the proxy overwrite it.
+
+Behind a load balancer, list it here: with `TRUSTED_PROXIES` empty, every request is counted as the load balancer's IP.
+
+Startup log:
+
+```text
+trusted proxies: [10.0.0.0/8 127.0.0.1/32 ::1/128]     # or "trusted proxies: none" when empty
+```
+
+On an invalid value the app exits with:
+
+```text
+error to parse configuration: TRUSTED_PROXIES: invalid CIDR "proxy.local": ...
+error to parse configuration: TRUSTED_PROXIES: clientip: catch-all trusted proxy: "0.0.0.0/0" would trust every client, list the proxy addresses instead
+```
+
+Format:
+
+- Comma-separated list; spaces and empty entries are ignored.
+- CIDR notation (`10.0.0.0/8`, `2001:db8::/32`) or single addresses (`10.0.0.1` → `/32`, `::1` → `/128`). IPv4-mapped forms are converted (`::ffff:10.0.0.0/104` → `10.0.0.0/8`).
+- Empty (the default) trusts no proxy.
+- The app refuses to start on an invalid entry (e.g. `proxy.local`, `10.0.*.*`) and on catch-all prefixes (`0.0.0.0/0`, `::/0`), since trusting every address is the unconditional trust this setting exists to prevent.
+
+Examples:
+
+```env
+# Production behind a load balancer on a private subnet
+TRUSTED_PROXIES=10.0.0.0/8
+
+# Local development: binary on the host (load_test.sh from the same machine)
+TRUSTED_PROXIES=127.0.0.1,::1
+
+# Local development: app in Docker Desktop, requests from the host
+TRUSTED_PROXIES=192.168.65.1
+```
+
+The development values only make sense on a local machine; `192.168.65.1` is the Docker Desktop host gateway. Do not use them in production. `make load-test` and `make cidr-test` fake client IPs with `X-Forwarded-For`, so they need one of them: `cidr-test` refuses to run and `load-test` warns when `TRUSTED_PROXIES` is empty.
 
 Example `.env` for a local run:
 
