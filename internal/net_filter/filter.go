@@ -1,3 +1,4 @@
+// Package netfilter excludes client IPs that fall inside configured CIDR ranges and normalizes CIDR configuration values.
 package netfilter
 
 import (
@@ -6,23 +7,24 @@ import (
 	"strings"
 )
 
+// NetFilterI reports whether a client IP must be excluded from collection.
 type NetFilterI interface {
 	Filter(ip string) bool
 }
 
+// NetFilter implements NetFilterI with a list of CIDR ranges in canonical string form.
 type NetFilter struct {
 	cidr []string
 }
 
+// NewNetFilter builds a filter from CIDR ranges already validated and normalized by NormalizeCIDR.
 func NewNetFilter(cidr []string) *NetFilter {
 	return &NetFilter{
 		cidr: cidr,
 	}
 }
 
-// Filter reports whether ip falls within at least one of the configured CIDR
-// ranges, meaning it must be excluded from collection. It returns false when
-// ip is not a valid address or matches none of them.
+// Filter reports whether ip is inside any configured CIDR range and must be excluded; invalid addresses return false.
 func (nt *NetFilter) Filter(ip string) bool {
 	addr, err := netip.ParseAddr(ip)
 	if err != nil {
@@ -59,6 +61,9 @@ func NormalizeCIDR(cidr []string) ([]string, error) {
 		prefix, err := netip.ParsePrefix(entry)
 		if err != nil {
 			return nil, fmt.Errorf("invalid CIDR %q: %w", entry, err)
+		}
+		if prefix.Addr().Is4In6() && prefix.Bits() >= 96 { // Filter unmaps addresses, so mapped prefixes must be unmapped too
+			prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
 		}
 		results = append(results, prefix.Masked().String())
 	}

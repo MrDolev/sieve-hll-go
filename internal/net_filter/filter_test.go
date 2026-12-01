@@ -33,6 +33,11 @@ func TestNormalizeCIDR(t *testing.T) {
 			want: []string{"192.168.1.0/24"},
 		},
 		{
+			name: "ipv4-mapped prefix becomes ipv4",
+			cidr: []string{"::ffff:10.0.0.0/104"},
+			want: []string{"10.0.0.0/8"},
+		},
+		{
 			name: "skips empty entries",
 			cidr: []string{"10.0.0.0/8", "", " "},
 			want: []string{"10.0.0.0/8"},
